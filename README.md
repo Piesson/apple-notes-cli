@@ -2,6 +2,8 @@
 
 A command-line interface for managing Apple Notes on macOS with rich text styling support.
 
+**Built for Claude Code integration** - Use AI to manage your Apple Notes through natural language commands.
+
 ## Features
 
 - **CRUD Operations**: Create, Read, Update, Delete notes
@@ -9,12 +11,14 @@ A command-line interface for managing Apple Notes on macOS with rich text stylin
 - **Folder Management**: List, create folders, move notes between folders
 - **Search**: Find notes by title or content
 - **HTML Support**: Direct HTML input for advanced formatting
+- **Claude Code Integration**: Configure via CLAUDE.md for AI-powered note management
 
 ## Requirements
 
 - macOS (uses AppleScript)
 - Bash shell
 - Apple Notes app
+- [Claude Code](https://claude.ai/code) (optional, for AI integration)
 
 ## Installation
 
@@ -156,6 +160,52 @@ notes-cli --help
 # Show version
 notes-cli --version
 ```
+
+## Claude Code Integration
+
+This CLI was designed for seamless integration with [Claude Code](https://claude.ai/code). Configure your `CLAUDE.md` file to enable AI-powered note management.
+
+### Setup
+
+Add the following to your global `~/.claude/CLAUDE.md` or project-specific `CLAUDE.md`:
+
+```markdown
+## Apple Notes CLI Integration
+
+### Default Note Configuration
+- **Primary Note**: `"to-do, watch-wait, later"` (or your preferred note title)
+- When user asks about tasks, to-do, or note management, use this note
+
+### Available Commands
+- Read: `notes-cli get "note-title"`
+- Append: `notes-cli append "note-title" "content" [--bold] [--color=red]`
+- Update: `notes-cli update "note-title" "content"`
+- Create: `notes-cli create "title" "content" [--folder="Folder"]`
+- Delete: `notes-cli delete "title"`
+- Search: `notes-cli search "keyword"`
+- List: `notes-cli list [--folder="Folder"]`
+```
+
+### Example CLAUDE.md Configuration
+
+```markdown
+## Task Management (Apple Notes)
+
+### Default To-Do Note
+- **Note Title**: `"to-do, watch-wait, later"`
+- Read current tasks: `notes-cli get "to-do, watch-wait, later"`
+- Add new task: `notes-cli append "to-do, watch-wait, later" "- [ ] New task" --bold`
+- When I say "할 일", "to-do", or ask about tasks, always use this note
+```
+
+### Usage with Claude Code
+
+Once configured, you can use natural language:
+
+- "Show me my to-do list" → Claude reads your configured note
+- "Add 'Buy groceries' to my tasks" → Claude appends to your note
+- "Create a new note called 'Meeting Notes' with today's agenda" → Claude creates a styled note
+- "Search for notes about 'project'" → Claude searches your notes
 
 ## Limitations
 
