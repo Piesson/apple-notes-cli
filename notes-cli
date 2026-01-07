@@ -1,0 +1,464 @@
+#!/bin/bash
+# notes-cli - Apple Notes CLI Tool
+# A command-line interface for managing Apple Notes with rich text styling support
+
+VERSION="1.0.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Source library files
+source "$SCRIPT_DIR/lib/utils.sh"
+source "$SCRIPT_DIR/lib/styling.sh"
+source "$SCRIPT_DIR/lib/core.sh"
+
+# Show version
+show_version() {
+    echo "notes-cli version $VERSION"
+}
+
+# Show help
+show_help() {
+    cat << 'EOF'
+notes-cli - Apple Notes CLI Tool
+
+Usage: notes-cli <command> [options]
+
+Commands:
+  list [--folder="Name"]              List all notes or notes in folder
+  get <title> [--html]                Get note content
+  create <title> <content> [options]  Create a new note
+  update <title> <content> [options]  Update existing note
+  append <title> <content> [options]  Append to existing note
+  delete <title>                      Delete a note
+  search <query>                      Search notes
+  folders                             List all folders
+  create-folder <name>                Create a new folder
+  move <title> --to=<folder>          Move note to folder
+  info <title>                        Show note metadata
+  count [--folder="Name"]             Count notes
+
+Styling Options (for create/update/append):
+  --bold              Make text bold
+  --italic            Make text italic
+  --underline         Underline text
+  --strike            Strikethrough text
+  --color=COLOR       Text color (red, blue, #FF0000, etc.)
+  --size=SIZE         Font size (12pt, 18pt, etc.)
+  --highlight=COLOR   Background highlight color
+  --html=HTML         Use raw HTML content
+  --folder=NAME       Target folder (for create)
+
+Examples:
+  notes-cli list
+  notes-cli create "My Note" "Hello World"
+  notes-cli create "Important" "Read this!" --bold --color=red
+  notes-cli append "My Note" "New line" --italic
+  notes-cli search "project"
+
+EOF
+}
+
+# Parse styling options and build HTML content
+build_styled_content() {
+    local content="$1"
+    shift
+
+    local bold="false"
+    local italic="false"
+    local underline="false"
+    local strike="false"
+    local color=""
+    local size=""
+    local highlight=""
+    local raw_html=""
+
+    # Parse options
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --bold) bold="true" ;;
+            --italic) italic="true" ;;
+            --underline) underline="true" ;;
+            --strike) strike="true" ;;
+            --color=*) color="${1#*=}" ;;
+            --size=*) size="${1#*=}" ;;
+            --highlight=*) highlight="${1#*=}" ;;
+            --html=*) raw_html="${1#*=}" ;;
+        esac
+        shift
+    done
+
+    # If raw HTML provided, use it directly
+    if [[ -n "$raw_html" ]]; then
+        echo "$raw_html"
+        return
+    fi
+
+    # Escape content for HTML
+    content=$(escape_for_html "$content")
+
+    # Normalize color names
+    if [[ -n "$color" ]]; then
+        color=$(normalize_color "$color")
+    fi
+    if [[ -n "$highlight" ]]; then
+        highlight=$(normalize_color "$highlight")
+    fi
+
+    # Build styled content
+    local styled
+    styled=$(wrap_with_style "$content" "$bold" "$italic" "$underline" "$strike" "$color" "$size" "$highlight")
+
+    # Wrap in div
+    echo "<div>$styled</div>"
+}
+
+# Command: list
+cmd_list() {
+    local folder=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --folder=*) folder="${1#*=}" ;;
+            *) ;;
+        esac
+        shift
+    done
+
+    local result
+    result=$(list_notes "$folder")
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    if [[ -z "$result" ]]; then
+        info "No notes found"
+    else
+        echo "$result" | tr ',' '\n' | sed 's/^ *//'
+    fi
+}
+
+# Command: get
+cmd_get() {
+    local title="$1"
+    local show_html="false"
+    shift || true
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --html) show_html="true" ;;
+        esac
+        shift
+    done
+
+    if ! validate_title "$title"; then
+        return 1
+    fi
+
+    local result
+    if [[ "$show_html" == "true" ]]; then
+        result=$(get_note "$title")
+    else
+        result=$(get_note_text "$title")
+    fi
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    echo "$result"
+}
+
+# Command: create
+cmd_create() {
+    local title="$1"
+    local content="$2"
+    shift 2 || { error "Usage: notes-cli create <title> <content> [options]"; return 1; }
+
+    if ! validate_title "$title"; then
+        return 1
+    fi
+
+    local folder=""
+    local styling_opts=()
+
+    # Separate folder option from styling options
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --folder=*) folder="${1#*=}" ;;
+            *) styling_opts+=("$1") ;;
+        esac
+        shift
+    done
+
+    # Build styled content
+    local html_body
+    html_body=$(build_styled_content "$content" "${styling_opts[@]}")
+
+    local result
+    result=$(create_note "$title" "$html_body" "$folder")
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    success "Note '$title' created"
+}
+
+# Command: update
+cmd_update() {
+    local title="$1"
+    local content="$2"
+    shift 2 || { error "Usage: notes-cli update <title> <content> [options]"; return 1; }
+
+    if ! validate_title "$title"; then
+        return 1
+    fi
+
+    # Build styled content
+    local html_body
+    html_body=$(build_styled_content "$content" "$@")
+
+    local result
+    result=$(update_note "$title" "$html_body")
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    success "Note '$title' updated"
+}
+
+# Command: append
+cmd_append() {
+    local title="$1"
+    local content="$2"
+    shift 2 || { error "Usage: notes-cli append <title> <content> [options]"; return 1; }
+
+    if ! validate_title "$title"; then
+        return 1
+    fi
+
+    # Build styled content
+    local html_body
+    html_body=$(build_styled_content "$content" "$@")
+
+    local result
+    result=$(append_to_note "$title" "$html_body")
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    success "Content appended to '$title'"
+}
+
+# Command: delete
+cmd_delete() {
+    local title="$1"
+
+    if ! validate_title "$title"; then
+        return 1
+    fi
+
+    local result
+    result=$(delete_note "$title")
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    success "Note '$title' deleted"
+}
+
+# Command: search
+cmd_search() {
+    local query="$1"
+
+    if [[ -z "$query" ]]; then
+        error "Search query required"
+        return 1
+    fi
+
+    local result
+    result=$(search_notes "$query")
+
+    if [[ -z "$result" ]]; then
+        info "No notes found matching '$query'"
+    else
+        echo "$result" | tr ',' '\n' | sed 's/^ *//'
+    fi
+}
+
+# Command: folders
+cmd_folders() {
+    local result
+    result=$(list_folders)
+
+    if [[ -z "$result" ]]; then
+        info "No folders found"
+    else
+        echo "$result" | tr ',' '\n' | sed 's/^ *//'
+    fi
+}
+
+# Command: create-folder
+cmd_create_folder() {
+    local name="$1"
+
+    if [[ -z "$name" ]]; then
+        error "Folder name required"
+        return 1
+    fi
+
+    local result
+    result=$(create_folder "$name")
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    success "Folder '$name' created"
+}
+
+# Command: move
+cmd_move() {
+    local title="$1"
+    local target=""
+    shift || true
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --to=*) target="${1#*=}" ;;
+        esac
+        shift
+    done
+
+    if ! validate_title "$title"; then
+        return 1
+    fi
+
+    if [[ -z "$target" ]]; then
+        error "Target folder required (--to=FolderName)"
+        return 1
+    fi
+
+    local result
+    result=$(move_note "$title" "$target")
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    success "Note '$title' moved to '$target'"
+}
+
+# Command: info
+cmd_info() {
+    local title="$1"
+
+    if ! validate_title "$title"; then
+        return 1
+    fi
+
+    local result
+    result=$(get_note_info "$title")
+
+    if [[ "$result" == "Error:"* ]]; then
+        error "${result#Error: }"
+        return 1
+    fi
+
+    echo "$result"
+}
+
+# Command: count
+cmd_count() {
+    local folder=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --folder=*) folder="${1#*=}" ;;
+        esac
+        shift
+    done
+
+    local result
+    result=$(count_notes "$folder")
+
+    if [[ -n "$folder" ]]; then
+        echo "Notes in '$folder': $result"
+    else
+        echo "Total notes: $result"
+    fi
+}
+
+# Main entry point
+main() {
+    if [[ $# -eq 0 ]]; then
+        show_help
+        exit 0
+    fi
+
+    local command="$1"
+    shift
+
+    case "$command" in
+        list)
+            cmd_list "$@"
+            ;;
+        get)
+            cmd_get "$@"
+            ;;
+        create)
+            cmd_create "$@"
+            ;;
+        update)
+            cmd_update "$@"
+            ;;
+        append)
+            cmd_append "$@"
+            ;;
+        delete)
+            cmd_delete "$@"
+            ;;
+        search)
+            cmd_search "$@"
+            ;;
+        folders)
+            cmd_folders "$@"
+            ;;
+        create-folder)
+            cmd_create_folder "$@"
+            ;;
+        move)
+            cmd_move "$@"
+            ;;
+        info)
+            cmd_info "$@"
+            ;;
+        count)
+            cmd_count "$@"
+            ;;
+        --help|-h|help)
+            show_help
+            ;;
+        --version|-v|version)
+            show_version
+            ;;
+        *)
+            error "Unknown command: $command"
+            echo "Run 'notes-cli --help' for usage information"
+            exit 1
+            ;;
+    esac
+}
+
+main "$@"
